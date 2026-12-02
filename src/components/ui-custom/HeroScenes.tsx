@@ -1,344 +1,193 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { ArrowDown, ArrowRight, LockKeyhole, MessageCircle } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Lock, Clock, HeartHandshake, MessageCircle, Sparkles } from "lucide-react";
+import avaLonely from "@/assets/hero/ava-lonely.webp";
+import avaListening from "@/assets/hero/ava-listening.webp";
+import avaBreathe from "@/assets/hero/ava-breathe.webp";
+import avaWelcome from "@/assets/hero/ava-welcome.webp";
+import yaroListening from "@/assets/hero/yaro-listening.webp";
+import yaroBurnout from "@/assets/hero/yaro-burnout.webp";
+import yaroGrowth from "@/assets/hero/yaro-growth.webp";
 
-import avaLonely from "@/assets/hero/ava-lonely.png";
-import avaBreathe from "@/assets/hero/ava-breathe.png";
-import avaListening from "@/assets/hero/ava-listening.png";
-import avaWelcome from "@/assets/hero/ava-welcome.png";
-import yaroListening from "@/assets/hero/yaro-listening.png";
-import yaroBurnout from "@/assets/hero/yaro-burnout.png";
-import yaroGrowth from "@/assets/hero/yaro-growth.png";
-
-/* ── Scene configuration: headline, copy, character and atmosphere belong together ── */
-type Scene = {
+type HeroScene = {
   id: string;
   headline: [string, string];
   description: string;
-  bubble: string;
-  speaker: "Ava" | "Yaro";
-  img: string;
+  prompt: string;
+  name: "Ava" | "Yaro";
+  image: string;
   alt: string;
-  /** tone of the environment, drawn from calm tokens */
-  tone: "night" | "sky" | "lavender" | "sunset" | "warm" | "sunrise" | "future";
+  wash: string;
 };
 
-const SCENES: Scene[] = [
+const scenes: HeroScene[] = [
+  {
+    id: "stress",
+    headline: ["When the day feels heavy,", "let's slow it down."],
+    description: "A supportive space to pause, notice what is on your mind, and find a small next step.",
+    prompt: "What feels like the most to carry today?",
+    name: "Ava", image: avaLonely, alt: "Ava's digital character render in a reflective pose",
+    wash: "bg-[radial-gradient(ellipse_at_68%_36%,hsl(var(--calm-lavender)/0.42),transparent_58%)]",
+  },
   {
     id: "loneliness",
-    headline: ["Feeling alone?", "You don't have to be."],
-    description:
-      "Some days, all you need is someone who listens. Start a conversation with your AI companion, anytime you need one.",
-    bubble: "You don't have to pretend you're okay here. Want to talk?",
-    speaker: "Ava",
-    img: avaLonely,
-    alt: "Ava, the AI companion, sitting thoughtfully and looking toward you",
-    tone: "night",
+    headline: ["Some days feel quieter", "than you wanted."],
+    description: "You can start by saying what is here. There is no perfect way to put a feeling into words.",
+    prompt: "Would it help to talk about what today has been like?",
+    name: "Ava", image: avaListening, alt: "Ava's digital character render listening with a warm expression",
+    wash: "bg-[radial-gradient(ellipse_at_70%_35%,hsl(var(--calm-sky)/0.46),transparent_60%)]",
   },
   {
     id: "overthinking",
-    headline: ["Too many thoughts?", "Let's untangle them."],
-    description:
-      "Slow down your thoughts, explore what's bothering you and find a little clarity, one conversation at a time.",
-    bubble: "Take a breath. What's the one thing weighing on your mind?",
-    speaker: "Yaro",
-    img: yaroListening,
-    alt: "Yaro, the AI companion, listening attentively with a reassuring expression",
-    tone: "sky",
-  },
-  {
-    id: "anxiety",
-    headline: ["When everything feels overwhelming,", "start with one breath."],
-    description:
-      "Explore calming exercises and simple techniques to help you navigate stressful moments.",
-    bubble: "Let's take this one moment at a time. Breathe with me.",
-    speaker: "Ava",
-    img: avaBreathe,
-    alt: "Ava guiding a calm breathing exercise, hand resting on her heart",
-    tone: "lavender",
+    headline: ["A mind full of thoughts?", "Start with one."],
+    description: "Make a little room around the things that keep circling, one thought at a time.",
+    prompt: "Which thought has been asking for your attention?",
+    name: "Yaro", image: yaroListening, alt: "Yaro's digital character render in a calm listening pose",
+    wash: "bg-[radial-gradient(ellipse_at_67%_36%,hsl(var(--calm-sage-light)/0.62),transparent_60%)]",
   },
   {
     id: "burnout",
-    headline: ["Running on empty?", "It's okay to pause."],
-    description:
-      "Give yourself permission to slow down. Check in with your feelings and make space for yourself.",
-    bubble: "You've been carrying a lot lately. How are you really feeling?",
-    speaker: "Yaro",
-    img: yaroBurnout,
-    alt: "Yaro sitting casually with a compassionate, gentle expression",
-    tone: "sunset",
+    headline: ["Running low on energy?", "A pause counts, too."],
+    description: "You do not have to push through every moment. Begin by noticing what you need.",
+    prompt: "What would a gentler pace look like right now?",
+    name: "Yaro", image: yaroBurnout, alt: "Yaro's digital character render in a quiet, restful pose",
+    wash: "bg-[radial-gradient(ellipse_at_67%_36%,hsl(var(--calm-sand)/0.72),transparent_60%)]",
   },
   {
-    id: "expression",
-    headline: ["Some feelings are hard to say.", "Start anywhere."],
-    description:
-      "A private, judgment-free space to express your thoughts without worrying about what others think.",
-    bubble: "I'm listening. You can tell me what's on your mind.",
-    speaker: "Ava",
-    img: avaListening,
-    alt: "Ava making warm eye contact, mid-conversation, hands open",
-    tone: "warm",
+    id: "overwhelm",
+    headline: ["When it all arrives at once,", "begin with this moment."],
+    description: "A slower breath or a few honest words can be a place to start.",
+    prompt: "Let's stay with just this one moment.",
+    name: "Ava", image: avaBreathe, alt: "Ava's digital character render in a gentle breathing pose",
+    wash: "bg-[radial-gradient(ellipse_at_68%_34%,hsl(var(--calm-lavender)/0.46),transparent_58%)]",
+  },
+  {
+    id: "reflection",
+    headline: ["Not sure what you feel?", "That is a place to start."],
+    description: "Give yourself time to notice, name, or write down whatever is coming up.",
+    prompt: "If you had to name one small feeling, what might it be?",
+    name: "Ava", image: avaListening, alt: "Ava's digital character render with an open, thoughtful expression",
+    wash: "bg-[radial-gradient(ellipse_at_68%_36%,hsl(var(--calm-sky)/0.4),transparent_58%)]",
+  },
+  {
+    id: "calm",
+    headline: ["A little room to breathe.", "One moment at a time."],
+    description: "Return to the present with a pause and a kinder check-in with yourself.",
+    prompt: "What feels a little easier after that pause?",
+    name: "Ava", image: avaWelcome, alt: "Ava's digital character render welcoming you with a gentle smile",
+    wash: "bg-[radial-gradient(ellipse_at_68%_36%,hsl(var(--calm-sage-light)/0.56),transparent_58%)]",
   },
   {
     id: "growth",
-    headline: ["Small steps.", "A better relationship with yourself."],
-    description:
-      "Build healthier habits, reflect on your emotions and discover new ways to take care of your wellbeing.",
-    bubble: "Look how far you've come. What's one thing you're proud of today?",
-    speaker: "Yaro",
-    img: yaroGrowth,
-    alt: "Yaro smiling confidently, celebrating personal progress",
-    tone: "sunrise",
-  },
-  {
-    id: "always",
-    headline: ["Your feelings don't follow a schedule.", "Neither does support."],
-    description:
-      "Whenever you need to talk, reflect or simply feel heard, your AI companion is here.",
-    bubble: "Hey, I'm here. What's happening?",
-    speaker: "Ava",
-    img: avaWelcome,
-    alt: "Ava standing and welcoming you like a video call, warm smile",
-    tone: "future",
+    headline: ["Notice how far you've come.", "Keep your own pace."],
+    description: "Small moments of reflection can help you see what is changing, in your own time.",
+    prompt: "What is one small thing you want to carry forward?",
+    name: "Yaro", image: yaroGrowth, alt: "Yaro's digital character render with a relaxed, encouraging expression",
+    wash: "bg-[radial-gradient(ellipse_at_68%_36%,hsl(var(--calm-sage)/0.44),transparent_58%)]",
   },
 ];
 
-const SCENE_MS = 6500;
+const SCENE_INTERVAL = 6500;
 
-/** Per-scene environment: soft light pools and floating orbs, all from calm tokens. */
-const TONES: Record<Scene["tone"], { wash: string; orbs: string[] }> = {
-  night: {
-    wash: "bg-[radial-gradient(120%_90%_at_70%_0%,hsl(var(--accent)/0.28),transparent_60%),radial-gradient(90%_70%_at_20%_100%,hsl(var(--calm-lavender)/0.85),transparent_65%)]",
-    orbs: ["hsl(var(--calm-sky))", "hsl(var(--calm-lavender))", "hsl(var(--accent))"],
-  },
-  sky: {
-    wash: "bg-[radial-gradient(120%_90%_at_70%_0%,hsl(var(--calm-sky)/0.9),transparent_60%),radial-gradient(90%_70%_at_20%_100%,hsl(var(--calm-lavender)/0.7),transparent_65%)]",
-    orbs: ["hsl(var(--calm-sky))", "hsl(var(--accent))", "hsl(var(--calm-lavender))"],
-  },
-  lavender: {
-    wash: "bg-[radial-gradient(120%_90%_at_70%_0%,hsl(var(--calm-lavender)),transparent_60%),radial-gradient(90%_70%_at_20%_100%,hsl(var(--calm-sky)/0.8),transparent_65%)]",
-    orbs: ["hsl(var(--calm-lavender))", "hsl(var(--calm-sky))", "hsl(var(--primary))"],
-  },
-  sunset: {
-    wash: "bg-[radial-gradient(120%_90%_at_70%_0%,hsl(var(--calm-sand)),transparent_60%),radial-gradient(90%_70%_at_20%_100%,hsl(var(--calm-sage-light)/0.9),transparent_65%)]",
-    orbs: ["hsl(var(--calm-sand))", "hsl(var(--calm-warm))", "hsl(var(--calm-sage))"],
-  },
-  warm: {
-    wash: "bg-[radial-gradient(120%_90%_at_70%_0%,hsl(var(--calm-warm)),transparent_60%),radial-gradient(90%_70%_at_20%_100%,hsl(var(--calm-lavender)/0.8),transparent_65%)]",
-    orbs: ["hsl(var(--calm-warm))", "hsl(var(--calm-lavender))", "hsl(var(--calm-sand))"],
-  },
-  sunrise: {
-    wash: "bg-[radial-gradient(120%_90%_at_70%_0%,hsl(var(--calm-sage-light)),transparent_60%),radial-gradient(90%_70%_at_20%_100%,hsl(var(--calm-sand)/0.9),transparent_65%)]",
-    orbs: ["hsl(var(--calm-sage-light))", "hsl(var(--calm-sand))", "hsl(var(--primary))"],
-  },
-  future: {
-    wash: "bg-[radial-gradient(120%_90%_at_70%_0%,hsl(var(--accent)/0.3),transparent_60%),radial-gradient(90%_70%_at_20%_100%,hsl(var(--calm-sky)/0.9),transparent_65%)]",
-    orbs: ["hsl(var(--calm-sky))", "hsl(var(--accent))", "hsl(var(--calm-lavender))"],
-  },
-};
-
-const SCENE_LABELS: Record<Scene["id"], string> = {
-  loneliness: "Loneliness",
-  overthinking: "Overthinking",
-  anxiety: "Anxiety",
-  burnout: "Burnout",
-  expression: "Expressing",
-  growth: "Growing",
-  always: "Anytime",
-};
-
-/* ── Hero ── */
 const HeroScenes = () => {
   const reduceMotion = useReducedMotion();
   const [active, setActive] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const scene = SCENES[active];
-  const tone = TONES[scene.tone];
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
+  const scene = scenes[active];
 
-  /* Preload the next scene's character so transitions never blank */
   useEffect(() => {
-    const next = SCENES[(active + 1) % SCENES.length];
-    const img = new Image();
-    img.src = next.img;
+    if (reduceMotion) return;
+    const timer = window.setInterval(() => setActive((current) => (current + 1) % scenes.length), SCENE_INTERVAL);
+    return () => window.clearInterval(timer);
+  }, [reduceMotion]);
+
+  useEffect(() => {
+    const next = scenes[(active + 1) % scenes.length];
+    const preload = new Image();
+    preload.src = next.image;
   }, [active]);
 
-  /* Auto-rotate; stops while the visitor interacts and for reduced motion */
-  const go = useCallback((dir: 1 | -1) => {
-    setActive((a) => (a + dir + SCENES.length) % SCENES.length);
-  }, []);
-
-  useEffect(() => {
-    if (reduceMotion || paused) return;
-    const t = window.setInterval(() => go(1), SCENE_MS);
-    return () => window.clearInterval(t);
-  }, [reduceMotion, paused, go, active]);
-
   return (
-    <section
-      id="home"
-      className="relative pt-24 pb-16 px-4 sm:px-6 overflow-hidden"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocusCapture={() => setPaused(true)}
-      onBlurCapture={() => setPaused(false)}
-      onTouchStart={() => setPaused(true)}
-      aria-roledescription="carousel"
-      aria-label="WellMindAI stories"
-    >
-      {/* ambient page glow */}
-      <div className="absolute -top-32 -left-24 h-96 w-96 rounded-full bg-primary/10 blur-3xl" aria-hidden />
-      <div className="absolute top-24 -right-24 h-96 w-96 rounded-full bg-accent/10 blur-3xl" aria-hidden />
+    <section id="home" aria-label="WellMindAI emotional wellness stories" className="relative isolate min-h-[min(55rem,calc(100svh-4.5rem))] overflow-hidden bg-foreground text-background">
+      <div aria-hidden="true" className="absolute inset-0 -z-10 bg-[linear-gradient(112deg,hsl(var(--foreground))_8%,hsl(var(--foreground)/0.96)_46%,hsl(var(--foreground)/0.86)_100%)]" />
+      <AnimatePresence initial={false}>
+        <motion.div
+          key={scene.id}
+          aria-hidden="true"
+          className={`absolute inset-0 -z-10 ${scene.wash}`}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: reduceMotion ? 0 : 1.1 }}
+        />
+      </AnimatePresence>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 hidden w-[56%] bg-[linear-gradient(90deg,transparent,hsl(var(--background)/0.035))] lg:block" />
 
-      <div className="relative max-w-6xl mx-auto grid items-center gap-10 lg:grid-cols-[1.05fr_1fr]">
-        {/* ── LEFT: synced headline storytelling ── */}
-        <div className="text-center lg:text-left order-1">
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-4 py-1.5 text-xs font-medium text-foreground/70"
-          >
-            <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
-            Free to start · no signup · 100% private
-          </motion.div>
-
-          <div className="mt-6 min-h-[13rem] sm:min-h-[11.5rem]" aria-live="polite">
-            <AnimatePresence mode="wait">
+      <div className="relative mx-auto grid min-h-[inherit] max-w-7xl items-center gap-2 px-6 pb-12 pt-28 sm:gap-6 sm:pt-32 lg:grid-cols-[1fr_0.98fr] lg:gap-2 lg:pb-10 lg:pt-20">
+        <div className="relative z-20 max-w-2xl pb-2 lg:pb-12">
+          <p className="inline-flex items-center gap-2 text-xs font-medium text-background/70">
+            <span className="h-1.5 w-1.5 rounded-full bg-primary" /> WellMindAI · emotional wellbeing
+          </p>
+          <div className="mt-6 min-h-[10.5rem] sm:min-h-[11rem]" aria-live="polite" aria-atomic="true">
+            <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={scene.id}
-                initial={{ opacity: 0, y: 24 }}
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -18 }}
-                transition={{ duration: reduceMotion ? 0 : 0.55, ease: [0.22, 1, 0.36, 1] }}
+                exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -12 }}
+                transition={{ duration: reduceMotion ? 0 : 0.6, ease: [0.22, 1, 0.36, 1] }}
               >
-                <h1 className="font-display text-4xl md:text-6xl font-normal leading-[1.06] text-foreground tracking-tight text-balance">
-                  {scene.headline[0]}
-                  <span className="block mt-1 bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent">
-                    {scene.headline[1]}
-                  </span>
+                <h1 className="max-w-[13ch] font-display text-4xl font-medium leading-[1.04] text-background text-balance sm:text-5xl md:text-6xl lg:text-7xl">
+                  {scene.headline[0]} <span className="text-primary-foreground/75">{scene.headline[1]}</span>
                 </h1>
-                <p className="mt-5 text-lg md:text-xl text-foreground/70 max-w-xl mx-auto lg:mx-0 leading-relaxed">
-                  {scene.description}
-                </p>
+                <p className="mt-5 max-w-xl text-base leading-relaxed text-background/72 sm:text-lg">{scene.description}</p>
               </motion.div>
             </AnimatePresence>
           </div>
-
-          {/* CTAs stay put while stories change */}
-          <div className="mt-9 flex flex-wrap items-center justify-center lg:justify-start gap-3">
-            <Button asChild size="lg" className="h-14 px-8 rounded-full text-base shadow-[0_18px_40px_-18px_hsl(var(--primary)/0.8)]">
-              <Link to="/chat/yaro"><MessageCircle className="mr-2 h-5 w-5" /> Start talking — free</Link>
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <Button asChild size="lg" className="h-12 rounded-full bg-primary px-6 text-primary-foreground hover:bg-primary/90">
+              <Link to="/chat/yaro"><MessageCircle className="h-4 w-4" aria-hidden="true" /> Start a conversation <ArrowRight className="h-4 w-4" aria-hidden="true" /></Link>
             </Button>
-            <Button asChild variant="outline" size="lg" className="h-14 px-6 rounded-full text-base border-border bg-card">
-              <Link to="/#features"><Sparkles className="mr-2 h-5 w-5" /> Explore WellMindAI</Link>
+            <Button asChild size="lg" variant="outline" className="h-12 rounded-full border-background/35 bg-transparent px-6 text-background hover:bg-background/10 hover:text-background">
+              <a href="#tools">Explore the experience <ArrowDown className="h-4 w-4" aria-hidden="true" /></a>
             </Button>
           </div>
-
-          <div className="mt-8 flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 text-sm text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5"><Clock className="h-4 w-4 text-primary" /> Available 24/7</span>
-            <span className="inline-flex items-center gap-1.5"><Lock className="h-4 w-4 text-primary" /> Private conversations</span>
-            <span className="inline-flex items-center gap-1.5"><HeartHandshake className="h-4 w-4 text-primary" /> No judgment</span>
-          </div>
+          <p className="mt-6 inline-flex items-center gap-2 text-xs text-background/55"><LockKeyhole className="h-3.5 w-3.5" aria-hidden="true" /> Personal experiences require an account.</p>
         </div>
 
-        {/* ── RIGHT: floating character inside a living environment ── */}
-        <div className="order-2 relative">
-          {/* environment layer */}
+        <div className="relative mx-auto flex h-[23rem] w-full max-w-[34rem] items-end justify-center sm:h-[29rem] lg:h-[43rem] lg:max-w-none">
+          <div aria-hidden="true" className="absolute inset-x-5 bottom-0 top-7 bg-[radial-gradient(ellipse_at_50%_55%,hsl(var(--calm-sky)/0.2),transparent_65%)]" />
           <motion.div
-            aria-hidden
-            initial={false}
-            animate={{ opacity: [0.85, 1, 0.85] }}
-            transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute -inset-4 rounded-[3rem] bg-card/40 border border-border/60 overflow-hidden"
+            className="relative z-10 flex h-full w-full items-end justify-center"
+            animate={reduceMotion ? undefined : { y: [0, -6, 0], scale: [1, 1.008, 1] }}
+            transition={reduceMotion ? undefined : { duration: 6.8, repeat: Infinity, ease: "easeInOut" }}
           >
-            <div className={`absolute inset-0 transition-all duration-1000 ${tone.wash}`} />
-            {/* floating orbs */}
-            <motion.span
-              className="absolute left-[12%] top-[18%] h-24 w-24 rounded-full blur-2xl opacity-50"
-              style={{ background: tone.orbs[0] }}
-              animate={reduceMotion ? undefined : { y: [0, -16, 0], opacity: [0.35, 0.55, 0.35] }}
-              transition={{ duration: 7, repeat: Infinity, ease: "easeInOut" }}
-            />
-            <motion.span
-              className="absolute right-[10%] top-[10%] h-16 w-16 rounded-full blur-xl opacity-40"
-              style={{ background: tone.orbs[1] }}
-              animate={reduceMotion ? undefined : { y: [0, 12, 0], x: [0, -8, 0] }}
-              transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
-            />
-            <motion.span
-              className="absolute right-[22%] bottom-[16%] h-32 w-32 rounded-full blur-2xl opacity-30"
-              style={{ background: tone.orbs[2] }}
-              animate={reduceMotion ? undefined : { y: [0, -10, 0] }}
-              transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }}
-            />
-            {/* ground glow under the character */}
-            <div className="absolute bottom-8 left-1/2 -translate-x-1/2 h-10 w-2/3 rounded-[100%] bg-foreground/10 blur-xl" />
-          </motion.div>
-
-          {/* character layer */}
-          <div className="relative h-[30rem] sm:h-[34rem] flex items-end justify-center">
-            <div className="relative z-10 max-h-full">
-              <motion.div
-                animate={reduceMotion ? undefined : { y: [0, -8, 0] }}
-                transition={{ duration: 5.5, repeat: Infinity, ease: "easeInOut" }}
-              >
-                <AnimatePresence mode="wait">
-                  <motion.img
-                    key={scene.id}
-                    src={scene.img}
-                    alt={scene.alt}
-                    width={1024}
-                    height={1536}
-                    draggable={false}
-                    initial={{ opacity: 0, y: 28, scale: 0.97 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -20, scale: 0.98 }}
-                    transition={{ duration: reduceMotion ? 0.2 : 0.7, ease: [0.22, 1, 0.36, 1] }}
-                    className="max-h-[28rem] sm:max-h-[32rem] w-auto object-contain drop-shadow-[0_24px_36px_hsl(var(--foreground)/0.18)]"
-                  />
-                </AnimatePresence>
-              </motion.div>
-            </div>
-
-            {/* floating chat bubble, synced to the scene — kept low-left so it never covers the character's face */}
-            <div className="absolute inset-x-0 bottom-9 z-20 flex justify-start px-3 lg:px-8 pointer-events-none">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={scene.id}
-                  initial={{ opacity: 0, y: 14, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -10, scale: 0.97 }}
-                  transition={{ duration: reduceMotion ? 0 : 0.45, delay: reduceMotion ? 0 : 0.25 }}
-                  className="max-w-[19rem] rounded-2xl rounded-bl-md border border-border bg-card/90 backdrop-blur-md px-4 py-3 shadow-[var(--shadow-crayon)]"
-                >
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-primary">
-                    {scene.speaker}
-                  </p>
-                  <p className="mt-1 text-sm text-foreground/85 leading-snug">{scene.bubble}</p>
-                </motion.div>
-              </AnimatePresence>
-            </div>
-          </div>
-
-          {/* scene indicators */}
-          <div className="relative z-20 mt-4 flex items-center justify-center gap-2" role="tablist" aria-label="Choose a story">
-            {SCENES.map((s, i) => (
-              <button
-                key={s.id}
-                role="tab"
-                aria-selected={i === active}
-                aria-label={`${SCENE_LABELS[s.id]} story`}
-                onClick={() => setActive(i)}
-                className={`h-2 rounded-full transition-all duration-300 ${
-                  i === active ? "w-8 bg-primary" : "w-2 bg-foreground/20 hover:bg-foreground/35"
-                }`}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.img
+                key={scene.id}
+                src={scene.image}
+                alt={scene.alt}
+                width={1024}
+                height={1536}
+                fetchPriority={active === 0 ? "high" : "auto"}
+                decoding="async"
+                draggable={false}
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.99 }}
+                transition={{ duration: reduceMotion ? 0 : 0.75, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute bottom-0 h-[22.5rem] max-w-full object-contain object-bottom drop-shadow-[0_24px_36px_hsl(var(--foreground)/0.28)] sm:h-[29rem] lg:h-[42rem]"
               />
-            ))}
+            </AnimatePresence>
+          </motion.div>
+          <div className="absolute bottom-4 left-2 z-20 max-w-[16rem] rounded-xl border border-background/20 bg-foreground/75 px-4 py-3 shadow-soft backdrop-blur-md sm:bottom-8 sm:left-4">
+            <div className="flex items-center gap-2 text-[10px] font-medium uppercase text-background/65">
+              <span className="h-1.5 w-1.5 rounded-full bg-primary" /> A gentle prompt · {scene.name}
+            </div>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.p key={scene.id} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: reduceMotion ? 0 : 0.35 }} className="mt-1.5 text-sm leading-snug text-background">{scene.prompt}</motion.p>
+            </AnimatePresence>
           </div>
         </div>
       </div>
