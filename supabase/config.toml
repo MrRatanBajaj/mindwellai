@@ -46,7 +46,21 @@ image_transformation = true
 enabled = true
 port = 54327
 site_url = "http://127.0.0.1:3000"
-additional_redirect_urls = ["https://tcqwhsdhbxlzxuoekjom.supabase.co"]
+additional_redirect_urls = [
+  "https://tcqwhsdhbxlzxuoekjom.supabase.co",
+  "https://wellmindai.in/",
+  "https://wellmindai.in/dashboard",
+  "https://wellmindai.in/.lovable/oauth/consent",
+  "https://www.wellmindai.in/",
+  "https://www.wellmindai.in/dashboard",
+  "https://www.wellmindai.in/.lovable/oauth/consent",
+  "https://wellmindai.lovable.app/",
+  "https://wellmindai.lovable.app/dashboard",
+  "https://wellmindai.lovable.app/.lovable/oauth/consent",
+  "https://id-preview--af5e7535-cc61-4750-8f48-3293e2ddea7a.lovable.app/",
+  "https://id-preview--af5e7535-cc61-4750-8f48-3293e2ddea7a.lovable.app/dashboard",
+  "https://id-preview--af5e7535-cc61-4750-8f48-3293e2ddea7a.lovable.app/.lovable/oauth/consent"
+]
 jwt_expiry = 3600
 enable_signup = true
 email_double_confirm_changes = true

@@ -20,8 +20,8 @@
 - [ ] Per-page social previews need SSR (offer TanStack Start migration)
 
 ## Blocked (waiting on user)
-- [ ] Security RLS fix (partner_sessions insert, medications read): migration tool blocked by approval
-      preference → SQL staged at the bottom of `.lovable/MIGRATION_RUN_THIS.sql`; run it, then re-scan
+- [ ] Apply the selected database access-rule fixes — the migration tool is blocked by the project approval preference; no database changes were applied.
+- [ ] Deploy the OAuth-protected MCP function manually, then republish so the advertised server uses the protected revision.
 - [ ] PostHog NPS survey must be created in the PostHog dashboard (event: `nps_survey_opportunity`)
 - [ ] Verified company social profile URLs for Organization `sameAs` (Knowledge Panel)
 - [ ] Google/Bing manual steps: Search Console sitemap submit, Bing Webmaster Tools

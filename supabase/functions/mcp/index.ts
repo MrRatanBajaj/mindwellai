@@ -3,7 +3,7 @@
 // supabase function: mcp
 // Bundled from src/lib/mcp/index.ts by @lovable.dev/mcp-js.
 // src/lib/mcp/index.ts
-import { defineMcp } from "npm:@lovable.dev/mcp-js@0.20.0";
+import { auth, defineMcp } from "npm:@lovable.dev/mcp-js@0.20.0";
 
 // src/lib/mcp/tools/chat-with-yaro.ts
 import { defineTool } from "npm:@lovable.dev/mcp-js@0.20.0";
@@ -137,11 +137,17 @@ var crisis_resources_default = defineTool3({
 });
 
 // src/lib/mcp/index.ts
+var projectRef = "tcqwhsdhbxlzxuoekjom";
 var mcp_default = defineMcp({
-  name: "wellmindai-mcp",
-  title: "WellMindAI MCP",
+  name: "wellmindai",
+  title: "wellmindai",
   version: "0.1.0",
   instructions: "Tools for WellMindAI \u2014 chat with Yaro (multilingual AI therapist trained on DSM-5/ICD-11/PHQ-9/GAD-7/PCL-5), score standard clinical screeners, and fetch crisis helplines. Use `chat_with_yaro` for open conversation, `clinical_screen` for scoring, `crisis_resources` for safety.",
+  auth: auth.oauth.issuer({
+    issuer: `https://${projectRef}.supabase.co/auth/v1`,
+    acceptedAudiences: "authenticated",
+    requireOAuthClientClaim: true
+  }),
   tools: [chat_with_yaro_default, clinical_screen_default, crisis_resources_default]
 });
 

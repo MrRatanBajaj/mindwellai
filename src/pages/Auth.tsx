@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import wellmindLogo from "@/assets/wellmind-logo-2.png";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Progress } from "@/components/ui/progress";
 import { useSEO } from "@/hooks/useSEO";
+import { oauthReturnPath } from "@/lib/oauth-return-path";
 
 const authMessages = {
   emailOtp: "A secure WellMindAI verification code is on its way to your inbox.",
@@ -93,6 +94,13 @@ const Auth = () => {
     path: "/auth",
   });
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const hasNext = searchParams.has("next");
+  const nextValue = searchParams.get("next");
+  const nextPath = useMemo(
+    () => (hasNext ? oauthReturnPath(nextValue) : "/dashboard"),
+    [hasNext, nextValue],
+  );
   const { logLoginAttempt, logSignupAttempt } = useSecurityMonitoring();
   const [mode, setMode] = useState<AuthMode>("login");
   const [otpChannel, setOtpChannel] = useState<OtpChannel>("email");
@@ -108,14 +116,14 @@ const Auth = () => {
   const [signupCooldown, setSignupCooldown] = useState(0);
 
   const routeAfterAuth = async (_userId: string) => {
-    navigate("/dashboard", { replace: true });
+    navigate(nextPath, { replace: true });
   };
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) routeAfterAuth(session.user.id);
     });
-  }, [navigate]);
+  }, [navigate, nextPath]);
 
   useEffect(() => {
     if (resendCooldown > 0) {
@@ -242,10 +250,10 @@ const Auth = () => {
 
       if (data?.mode === "recovered") {
         toast.success("Your earlier account was repaired and you are now signed in.", { duration: 6000 });
-        navigate("/dashboard", { replace: true });
+        navigate(nextPath, { replace: true });
       } else {
         toast.success("Account created! Welcome to your dashboard.", { duration: 6000 });
-        navigate("/dashboard", { replace: true });
+        navigate(nextPath, { replace: true });
       }
     } catch {
       logSignupAttempt(false, signupData.email);
@@ -265,7 +273,10 @@ const Auth = () => {
 
     try {
       if (otpChannel === "email") {
-        const { error } = await supabase.auth.signInWithOtp({ email: normalizeEmail(otpTarget) });
+        const { error } = await supabase.auth.signInWithOtp({
+          email: normalizeEmail(otpTarget),
+          options: { emailRedirectTo: new URL(nextPath, window.location.origin).href },
+        });
 
         if (error) {
           const normalized = error.message.toLowerCase();
@@ -320,7 +331,7 @@ const Auth = () => {
       toast.success("Verified successfully! Welcome!");
       const { data: { user: verifiedUser } } = await supabase.auth.getUser();
       if (verifiedUser) await routeAfterAuth(verifiedUser.id);
-      else navigate("/dashboard", { replace: true });
+      else navigate(nextPath, { replace: true });
     } catch {
       toast.error("Verification failed");
     } finally {
@@ -335,7 +346,7 @@ const Auth = () => {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}/auth`,
+          redirectTo: new URL(nextPath, window.location.origin).href,
           queryParams: { prompt: "select_account" },
         },
       });

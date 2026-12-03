@@ -3,13 +3,18 @@
   "sdk_version": "0.20.0",
   "path": "/functions/v1/mcp",
   "auth": {
-    "type": "none"
+    "type": "oauth",
+    "issuer": "https://tcqwhsdhbxlzxuoekjom.supabase.co/auth/v1",
+    "require_oauth_client_claim": true,
+    "accepted_audiences": [
+      "authenticated"
+    ]
   },
   "mcp": {
     "server": {
-      "name": "wellmindai-mcp",
+      "name": "wellmindai",
       "version": "0.1.0",
-      "title": "WellMindAI MCP"
+      "title": "wellmindai"
     },
     "tools": [
       {

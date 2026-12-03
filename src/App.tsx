@@ -10,6 +10,7 @@ import CookieBanner from "@/components/ui-custom/CookieBanner";
 import Index from "./pages/Index";
 import About from "./pages/About";
 import Auth from "./pages/Auth";
+import OAuthConsent from "./pages/OAuthConsent";
 import Policy from "./pages/Policy";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import TermsConditions from "./pages/TermsConditions";
@@ -66,6 +67,7 @@ const App = () => (
             <Route path="/about" element={<About />} />
             <Route path="/judgement-free-space" element={<JudgementFreeSpace />} />
             <Route path="/auth" element={<Auth />} />
+            <Route path="/.lovable/oauth/consent" element={<OAuthConsent />} />
             <Route path="/policy" element={<Policy />} />
             <Route path="/privacy" element={<PrivacyPolicy />} />
             <Route path="/terms" element={<TermsConditions />} />

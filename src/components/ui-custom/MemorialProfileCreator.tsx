@@ -227,8 +227,6 @@ const MemorialProfileCreator: React.FC<MemorialProfileCreatorProps> = ({ onProfi
           relationship: formData.relationship,
           biography: formData.biography || null,
           personality_traits: selectedTraits.length > 0 ? selectedTraits : null,
-          ai_model_preference: formData.aiModel,
-          conversation_style: formData.conversationStyle,
           user_id: user.id
         })
         .select()
