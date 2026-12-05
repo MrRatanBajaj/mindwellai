@@ -4,8 +4,8 @@
 - [ ] Add a two-minute chat trial and a ₹99 continuation offer with privacy-conscious repeat-use controls.
 - [ ] Redesign the chat experience around Ava/Yaro selection and a polished conversation view.
 - [ ] Disable automatic session recording and implement the confirmed smart auto-scroll behavior.
-- [ ] Complete a scoped DPIIT/DPDP and HIPAA technical gap assessment; do not claim certification.
-- [ ] Revisit the selected database security findings after the requested product work is complete.
+- [ ] Complete a DPDP privacy + DPIIT recognition review and direct-to-consumer privacy/security gap assessment; do not claim HIPAA certification.
+- [ ] Fix audit-log insert access after the product work; keep partner-session and medicine visibility unchanged pending user choices.
 
 ## Done
 - [x] MindCore-3B (HF Space `MrBajaj/mindcore-3b-api`) as primary clinical model
@@ -27,6 +27,8 @@
 - [ ] Per-page social previews need SSR (offer TanStack Start migration)
 
 ## Blocked (waiting on user)
+- [ ] Partner-session insert restriction — the anonymous-metrics question was skipped; keep current reporting behavior until approval.
+- [ ] Medication-list visibility restriction — the public-browse question was skipped; keep current visibility until approval.
 - [ ] Apply the selected database access-rule fixes — the migration tool is blocked by the project approval preference; no database changes were applied.
 - [ ] Deploy the OAuth-protected MCP function manually, then republish so the advertised server uses the protected revision.
 - [ ] PostHog NPS survey must be created in the PostHog dashboard (event: `nps_survey_opportunity`)
