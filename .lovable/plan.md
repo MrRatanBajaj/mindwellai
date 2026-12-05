@@ -1,66 +1,32 @@
-# WellMindAI — Scope of this build
+# WellMindAI chat access, redesign and privacy review
 
-## 1. Database migration (one SQL file, you run it)
-Adds to `.lovable/MIGRATION_RUN_THIS.sql`:
-- `app_role` enum (`admin`, `moderator`, `user`) + `user_roles` table + `has_role()` security-definer function.
-- `research_papers` table (title, slug, authors, abstract, pdf_url, published_at, tags).
-- `demo_access_grants` table (user_id, granted_by, expires_at, is_active) — powers 1-day full-feature demos.
-- `invoices` table (user_id, invoice_no auto-seq, amount, plan, razorpay_payment_id, issued_at).
-- GRANTS + RLS on all of the above.
-- Seeds your email as first `admin` role.
+## Product changes
+- Make `/chat/yaro` and `/chat` available to signed-out visitors for one two-minute trial, starting when they first send a message; keep active paid subscriptions exempt.
+- Enforce the limit in the existing AI request path, not only in the browser. At expiry, stop new messages and show a clear continuation offer using the existing ₹99/week Starter checkout; purchase still requires sign-in.
+- Use a privacy-first first-party browser identifier plus account identity as the current assumption, with no IP collection. This is best-effort: clearing browser storage or changing devices can reset the guest signal.
+- Rebuild the chat page as a responsive two-pane conversation view with Ava/Yaro selection on the left and the selected chat on the right. Keep the existing multilingual, crisis-safety and clinical disclaimer behavior.
+- Use smart auto-scroll only while the visitor is already near the newest message; keep manual scrolling available.
+- Disable automatic video/session recording and transcript persistence. Keep voice notes only when a user explicitly starts recording.
 
-## 2. Admin panel (`/admin`)
-Single page, role-gated via `has_role(auth.uid(),'admin')`:
-- Tabs: Blog posts | Research papers | Careers/Job applications | Leads | Demo access | Invoices.
-- Full CRUD for blog + research papers (title, slug, cover, markdown body, publish toggle).
-- Careers: view/edit `job_applications` rows, mark reviewed.
-- Leads: view `leads` + `content_drafts`.
-- Demo access: input email → grants 24-hour full-feature access (adds row to `demo_access_grants`).
-- All non-admin users redirected to `/dashboard`.
+## Privacy and compliance review
+- Map the current chat, voice/video, analytics, cookie, storage and database flows; stop new automatic conversation transcript writes without deleting existing records.
+- Review India requirements with the distinction that DPDP is the personal-data privacy framework while DPIIT recognition is a startup eligibility program; use the user's answer to select the applicable scope.
+- Review HIPAA applicability and technical gaps against official HHS guidance. Do not claim certification or compliance; HIPAA applicability and vendor agreements require confirmation outside the codebase.
+- Remove unsupported “HIPAA-grade” or “end-to-end private” claims where the implementation cannot substantiate them.
 
-## 3. Yaro chat fix
-- Rewire `YaroChat.tsx` to call existing `ai-counselor` edge function (already on Lovable AI Gateway → `google/gemini-3-flash-preview`, multi-modal, Hindi/Hinglish native).
-- Restore the earlier working chat therapy prompt (clinical DSM-5/PHQ-9/GAD-7/PCL-5 pattern engine) inside `ai-counselor`.
-- Fix `/chat/yaro` page width: constrain to `max-w-2xl mx-auto` with WhatsApp-style card, not full-viewport wide.
-- Keep name "Yaro" everywhere.
+## Selected security findings only
+- After the product changes, address only the three currently listed findings: open INSERT on `audit_logs`, open INSERT on `partner_sessions`, and public SELECT on `medications`.
+- Do not change anonymous partner reporting or medication catalog visibility until the pending choices are answered. Do not touch unrelated findings.
 
-## 4. Invoice generation
-- New `src/lib/invoice.ts` — client-side PDF via `jspdf` (already common dep, will add if missing).
-- WellMindAI logo + name header, invoice number, plan, amount, GST-ready format.
-- `Subscription.tsx` gets "Download Invoice" button per payment row.
-- On successful Razorpay verify, `verify-payment` edge function inserts an `invoices` row.
+## Technical approach
+- Add a minimal server-side trial-usage record containing a hash of the first-party browser identifier, optional authenticated user ID, and start time; do not store chat text, raw IP addresses or device fingerprints.
+- Update the AI edge function to authorize signed-in paid users or enforce the two-minute trial for other chat requests; return the remaining time/expired state for the interface.
+- Keep payment on the existing Razorpay flow and current Starter plan. Add small tests for the 120-second boundary and paid-user access.
+- Update Tavus recording settings and remove automatic session/transcript writes while preserving user-started voice notes.
+- Apply SQL only through the Supabase migration tool; if project approval blocks it, stop and report the blocker rather than creating migration files manually.
 
-## 5. Page removals (delete files + routes + nav links)
-- Delete: `src/pages/Business.tsx`, `src/pages/B2BTestAccess.tsx`, `src/pages/Referrals.tsx`, `src/pages/BlogPost.tsx`.
-- Remove routes from `App.tsx`: `/business`, `/business/test-access`, `/referrals`, `/blog/:slug`.
-- Any link pointing to `/business` → repoint to `/business/buy`.
-- Remove nav links to Referrals and Blog-post detail. Blog listing stays.
-
-## 6. `/business/buy` — make it fully functional
-- Already scaffolded. Fix: Pay & Activate opens Razorpay directly with seat pricing, on success calls `b2b-activate` which is already wired to verify signature + create account + gateway. Test end-to-end.
-- Ensure `VITE_RAZORPAY_KEY_ID` fallback reads from Supabase-injected env; if missing, show clear error not silent fail.
-
-## 7. Landing page content overhaul
-- Remove ALL student-specific copy (pain-point grid, "student pricing", "campus" mentions).
-- Remove "Panda" text everywhere. Where mascot is referenced, keep the 3D mascot visual but never label it "Panda" — it's just the WellMindAI companion. Human names remain Yaro (male) / Ava (female).
-- Rewrite hero + sections around universal audience: grief counselling, anxiety, workplace stress, relationships, sleep, general mental wellness.
-- Add dedicated "Grief Counselling" section with copy + CTA to `/chat/yaro`.
-- Remove the symbolic-only decorative page/section flagged (locate and remove any orphan `symbol`/decorative-only route).
-
-## 8. Competitor pages fix
-- Verify `/alternatives/wysa-alternative`, `/alternatives/lyra-health-alternative`, `/alternatives/whisper-alternative` all render (route is `/alternatives/:slug`, page reads slug).
-- Confirm entries exist in `public/sitemap.xml` and internal footer links.
-
-## 9. Cleanup
-- Remove "Panda" string from `Index.tsx`, `PsychologyHero.tsx`, any component/asset naming.
-- Remove `student` copy from `Pricing.tsx`, `Plans.tsx`, `Payment.tsx`.
-
-## Files to touch (approx)
-Create: `src/pages/Admin.tsx`, `src/components/admin/*` (4 tabs), `src/lib/invoice.ts`, `src/hooks/useAdmin.tsx`.
-Edit: `.lovable/MIGRATION_RUN_THIS.sql`, `src/App.tsx`, `src/components/layout/Header.tsx`, `src/components/layout/LandingNav.tsx`, `src/components/layout/Footer.tsx`, `src/pages/Index.tsx`, `src/components/ui-custom/PsychologyHero.tsx`, `src/components/ui-custom/YaroChat.tsx`, `src/pages/Subscription.tsx`, `src/pages/Plans.tsx`, `src/pages/Payment.tsx`, `src/components/ui-custom/Pricing.tsx`, `src/pages/B2BBillingEngine.tsx`, `supabase/functions/ai-counselor/index.ts`, `supabase/functions/verify-payment/index.ts`, `public/sitemap.xml`.
-Delete: `src/pages/Business.tsx`, `src/pages/B2BTestAccess.tsx`, `src/pages/Referrals.tsx`, `src/pages/BlogPost.tsx`.
-
-## Action you must take after
-Run the updated `.lovable/MIGRATION_RUN_THIS.sql` in Supabase SQL editor. Everything else deploys automatically.
+## Confirmed choices and remaining questions
+- Confirmed: browser ID + account with no IP collection, smart auto-scroll, automatic recording off while user-started voice notes remain, and both DPDP privacy and DPIIT recognition review.
+- Still pending: whether HIPAA applies to WellMindAI's actual data relationships, whether anonymous partner reporting should remain enabled, and whether medication browsing stays public.
 
 Approve to proceed, or tell me what to change.
