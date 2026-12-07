@@ -1,10 +1,20 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { getVerifiedCaller, hasActivePaidSubscription } from "../_shared/security.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
+
+const RequestSchema = z.object({
+  message: z.string().trim().min(1).max(5000),
+  conversationHistory: z.array(z.object({
+    role: z.enum(["user", "assistant"]),
+    content: z.string().max(5000),
+  })).max(30).default([]),
+});
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -12,18 +22,32 @@ serve(async (req) => {
   }
 
   try {
-    const { message, conversationHistory = [] } = await req.json();
-
-    if (!message) {
-      throw new Error('Message is required');
+    const parsed = RequestSchema.safeParse(await req.json());
+    if (!parsed.success) {
+      return new Response(JSON.stringify({ error: 'Invalid request data' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: 'Please sign in to continue.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!await hasActivePaidSubscription(caller.id)) {
+      return new Response(JSON.stringify({ error: 'An active subscription is required for voice counseling.' }), {
+        status: 402,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const { message, conversationHistory } = parsed.data;
 
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
     if (!LOVABLE_API_KEY) {
       throw new Error('Lovable API key not found');
     }
-
-    console.log('Processing mental health counseling request:', message.substring(0, 100) + '...');
 
     const systemPrompt = `You are Dr. Anya, a compassionate and experienced mental health therapist specialized in providing evidence-based counseling. Your expertise includes:
 
@@ -61,7 +85,7 @@ Remember: You provide support and coping strategies, but always encourage seekin
 
     const messages = [
       { role: 'system', content: systemPrompt },
-      ...conversationHistory,
+      ...conversationHistory.map(({ role, content }) => ({ role, content })),
       { role: 'user', content: message }
     ];
 
@@ -80,8 +104,7 @@ Remember: You provide support and coping strategies, but always encourage seekin
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('Lovable AI API error:', errorText);
+      console.error('Lovable AI API error:', response.status);
       
       if (response.status === 429) {
         return new Response(
@@ -103,8 +126,6 @@ Remember: You provide support and coping strategies, but always encourage seekin
     const data = await response.json();
     const aiResponse = data.choices[0].message.content;
 
-    console.log('Generated therapist response:', aiResponse.substring(0, 100) + '...');
-
     return new Response(
       JSON.stringify({ 
         response: aiResponse,
@@ -118,9 +139,9 @@ Remember: You provide support and coping strategies, but always encourage seekin
       },
     );
   } catch (error) {
-    console.error('Error in ai-voice-therapist function:', error);
+    console.error('Error in ai-voice-therapist function');
     return new Response(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
+      JSON.stringify({ error: 'An error occurred processing your request. Please try again.' }),
       {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },

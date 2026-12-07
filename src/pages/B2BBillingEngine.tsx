@@ -53,7 +53,7 @@ const B2BBillingEngine = () => {
 
     // Create the order + fetch publishable key from the server (no VITE_ envs needed).
     const { data: order, error: orderErr } = await supabase.functions.invoke("b2b-activate", {
-      body: { action: "create_order", amount: total },
+      body: { action: "create_order", organization_type: orgType, max_seats: seats },
     });
     if (orderErr || !order?.orderId || !order?.keyId) {
       setBusy(false);

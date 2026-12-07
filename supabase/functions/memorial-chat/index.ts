@@ -2,6 +2,7 @@ import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.7.1';
 import { z } from 'https://deno.land/x/zod@v3.22.4/mod.ts';
+import { getVerifiedCaller, hasActivePaidSubscription } from '../_shared/security.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -31,19 +32,50 @@ serve(async (req) => {
     }
 
     const { message, memorialId, sessionId } = parsed.data;
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: 'Please sign in to continue.' }), {
+        status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!await hasActivePaidSubscription(caller.id)) {
+      return new Response(JSON.stringify({ error: 'An active subscription is required for memorial chat.' }), {
+        status: 402, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseKey);
+
+    const { data: ownedSession, error: sessionError } = await supabase
+      .from('memorial_chat_sessions')
+      .select('id')
+      .eq('id', sessionId)
+      .eq('memorial_id', memorialId)
+      .eq('user_id', caller.id)
+      .maybeSingle();
+    if (sessionError) throw sessionError;
+    if (!ownedSession) {
+      return new Response(JSON.stringify({ error: 'Chat session not found.' }), {
+        status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     // Get memorial profile data
     const { data: memorial, error: memorialError } = await supabase
       .from('memorial_profiles')
       .select(`*, memorial_memories (*)`)
       .eq('id', memorialId)
-      .single();
+      .eq('user_id', caller.id)
+      .maybeSingle();
 
     if (memorialError) throw memorialError;
+    if (!memorial) {
+      return new Response(JSON.stringify({ error: 'Memorial profile not found.' }), {
+        status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     // Get chat history for context
     const { data: chatHistory, error: historyError } = await supabase

@@ -42,67 +42,27 @@ serve(async (req) => {
 
     const supabase = createClient(supabaseUrl, serviceRoleKey)
 
-    const { data: listedUsers, error: listError } = await supabase.auth.admin.listUsers({
-      page: 1,
-      perPage: 1000,
+    const { data: createdUser, error: createError } = await supabase.auth.admin.createUser({
+      email: normalizedEmail,
+      password,
+      email_confirm: true,
+      user_metadata: {
+        display_name: name,
+        phone: phone || '',
+      },
     })
 
-    if (listError) {
-      throw listError
-    }
-
-    const existingUser = listedUsers.users.find(
-      (user) => user.email?.trim().toLowerCase() === normalizedEmail
-    )
-
-    let userId: string
-    let mode: 'created' | 'recovered'
-
-    if (existingUser) {
-      if (existingUser.email_confirmed_at) {
+    if (createError) {
+      if (/already registered|already exists|email.*taken/i.test(createError.message)) {
         return new Response(
           JSON.stringify({ error: 'This email is already registered. Please sign in instead.' }),
           { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         )
       }
-
-      const { data: updatedUser, error: updateError } = await supabase.auth.admin.updateUserById(
-        existingUser.id,
-        {
-          password,
-          email_confirm: true,
-          user_metadata: {
-            ...(existingUser.user_metadata ?? {}),
-            display_name: name,
-            phone: phone || '',
-          },
-        }
-      )
-
-      if (updateError || !updatedUser.user) {
-        throw updateError ?? new Error('Unable to activate existing account')
-      }
-
-      userId = updatedUser.user.id
-      mode = 'recovered'
-    } else {
-      const { data: createdUser, error: createError } = await supabase.auth.admin.createUser({
-        email: normalizedEmail,
-        password,
-        email_confirm: true,
-        user_metadata: {
-          display_name: name,
-          phone: phone || '',
-        },
-      })
-
-      if (createError || !createdUser.user) {
-        throw createError ?? new Error('Unable to create account')
-      }
-
-      userId = createdUser.user.id
-      mode = 'created'
+      throw createError
     }
+    if (!createdUser.user) throw new Error('Unable to create account')
+    const userId = createdUser.user.id
 
     const { data: existingProfile, error: profileLookupError } = await supabase
       .from('profiles')
@@ -141,35 +101,30 @@ serve(async (req) => {
     }
 
     // Auto-create free subscription for new users
-    if (mode === 'created') {
-      const { data: existingSub } = await supabase
-        .from('subscriptions')
-        .select('id')
-        .eq('user_id', userId)
-        .maybeSingle()
+    const { data: existingSub } = await supabase
+      .from('subscriptions')
+      .select('id')
+      .eq('user_id', userId)
+      .maybeSingle()
 
-      if (!existingSub) {
-        await supabase
-          .from('subscriptions')
-          .insert({
-            user_id: userId,
-            plan_id: 'free',
-            status: 'active',
-            sessions_remaining: 2,
-            current_period_start: new Date().toISOString(),
-            current_period_end: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-          })
-      }
+    if (!existingSub) {
+      await supabase
+        .from('subscriptions')
+        .insert({
+          user_id: userId,
+          plan_id: 'free',
+          status: 'active',
+          sessions_remaining: 2,
+          current_period_start: new Date().toISOString(),
+          current_period_end: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        })
     }
 
     return new Response(
       JSON.stringify({
         success: true,
-        mode,
-        message:
-          mode === 'recovered'
-            ? 'Your earlier account has been activated successfully.'
-            : 'Account created successfully.',
+        mode: 'created',
+        message: 'Account created successfully.',
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )

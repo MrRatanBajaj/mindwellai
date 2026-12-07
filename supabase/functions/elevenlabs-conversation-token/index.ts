@@ -1,8 +1,13 @@
 // Issues an ElevenLabs Conversational AI WebRTC token (preferred) and signed URL (fallback)
 // for the WellMindAI phone counselor. Default agent = Dr. Aria; override with body.agentId.
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { getVerifiedCaller, hasActivePaidSubscription } from '../_shared/security.ts';
 
 const DEFAULT_AGENT_ID = 'agent_3701kcf6zw0hehhsgg51jn1z9z7p';
+const ALLOWED_AGENT_IDS = new Set([
+  DEFAULT_AGENT_ID,
+  'agent_4601kcc8ngyceh1vpfdm3vsrq1j0',
+]);
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -10,6 +15,19 @@ Deno.serve(async (req) => {
   }
 
   try {
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: 'Please sign in to start a voice session.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!await hasActivePaidSubscription(caller.id)) {
+      return new Response(JSON.stringify({ error: 'An active subscription is required for voice sessions.' }), {
+        status: 402,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
     const apiKey = Deno.env.get('ELEVENLABS_API_KEY');
     if (!apiKey) {
       return new Response(JSON.stringify({ error: 'ELEVENLABS_API_KEY not configured' }), {
@@ -21,7 +39,7 @@ Deno.serve(async (req) => {
     let agentId = DEFAULT_AGENT_ID;
     try {
       const body = await req.json();
-      if (body?.agentId && typeof body.agentId === 'string') agentId = body.agentId;
+      if (typeof body?.agentId === 'string' && ALLOWED_AGENT_IDS.has(body.agentId)) agentId = body.agentId;
     } catch { /* empty body ok */ }
 
     // Prefer WebRTC token (more stable, fewer drops than WebSocket).

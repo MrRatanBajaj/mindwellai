@@ -1,6 +1,8 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { z } from 'https://deno.land/x/zod@v3.22.4/mod.ts';
+import { getVerifiedCaller } from '../_shared/security.ts';
+import { planAmountPaise } from '../_shared/pricing.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -8,12 +10,11 @@ const corsHeaders = {
 }
 
 const RequestSchema = z.object({
-  amount: z.number().positive().max(10000000),
-  currency: z.string().max(10).default('INR'),
+  amount: z.number().positive().max(10000000).optional(),
   name: z.string().min(1).max(200),
   email: z.string().email().max(255),
   phone: z.string().max(20).optional(),
-  planId: z.string().max(100).optional(),
+  planId: z.string().min(1).max(100),
   paymentMethod: z.string().max(50).optional(),
 });
 
@@ -33,36 +34,38 @@ serve(async (req) => {
       );
     }
 
-    const { amount, currency, name, email, phone, planId, paymentMethod } = parsed.data;
+    const { amount, name, email, phone, planId, paymentMethod } = parsed.data;
+
+    const caller = await getVerifiedCaller(req);
+    if (!caller?.email) {
+      return new Response(JSON.stringify({ error: 'Please sign in before buying a subscription.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const accountEmail = caller.email.trim().toLowerCase();
+    if (email.trim().toLowerCase() !== accountEmail) {
+      return new Response(JSON.stringify({ error: 'Subscription email must match your signed-in account email.' }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const amountPaise = planId === 'crowdfund'
+      ? (typeof amount === 'number' && Number.isSafeInteger(Math.round(amount * 100)) && amount >= 49 ? Math.round(amount * 100) : null)
+      : planAmountPaise(planId);
+    if (amountPaise === null) {
+      return new Response(JSON.stringify({ error: 'Invalid plan or amount.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const amountRupees = amountPaise / 100;
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
     const supabase = createClient(supabaseUrl, supabaseKey)
-
-    const authHeader = req.headers.get('authorization')
-    if (!authHeader) {
-      return new Response(JSON.stringify({ error: 'Please sign in before buying a subscription.' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
-
-    const { data: { user }, error: userError } = await supabase.auth.getUser(authHeader.replace('Bearer ', ''))
-    if (userError || !user?.id || !user.email) {
-      return new Response(JSON.stringify({ error: 'Invalid login session. Please sign in again.' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
-
-    const normalizedEmail = email.trim().toLowerCase()
-    const accountEmail = user.email.trim().toLowerCase()
-    if (normalizedEmail !== accountEmail) {
-      return new Response(JSON.stringify({ error: 'Subscription email must match your signed-in account email.' }), {
-        status: 403,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
 
     const razorpayKeyId = Deno.env.get('RAZORPAY_KEY_ID')
     const razorpayKeySecret = Deno.env.get('RAZORPAY_KEY_SECRET')
@@ -72,15 +75,15 @@ serve(async (req) => {
     }
 
     const orderData = {
-      amount: amount * 100,
-      currency: currency,
+      amount: amountPaise,
+      currency: 'INR',
       receipt: `receipt_${Date.now()}`,
       payment_capture: 1,
       notes: {
         planId: planId || '',
         name: name,
         email: accountEmail,
-        userId: user.id,
+        userId: caller.id,
         phone: phone || '',
         paymentMethod: paymentMethod || 'card'
       }
@@ -104,7 +107,7 @@ serve(async (req) => {
 
     const razorpayOrder = await razorpayResponse.json()
 
-    const userId = user.id
+    const userId = caller.id
 
     if (userId) {
       await supabase
@@ -112,8 +115,8 @@ serve(async (req) => {
         .insert({
           user_id: userId,
           order_id: razorpayOrder.id,
-          amount: amount,
-          currency: currency,
+          amount: amountRupees,
+          currency: 'INR',
           status: 'pending',
           plan_id: planId || 'consultation',
           payment_method: paymentMethod || 'upi'
@@ -126,15 +129,15 @@ serve(async (req) => {
         name: name,
           email: accountEmail,
         phone: phone,
-        concerns: `Payment for ${planId || 'consultation'} plan`,
+        concerns: `Payment for ${planId} plan`,
         status: 'payment_pending',
         session_type: 'ai_counselor',
         scheduled_date: new Date().toISOString().split('T')[0],
         scheduled_time: '09:00:00',
         notes: JSON.stringify({
           razorpayOrderId: razorpayOrder.id,
-          amount: amount,
-          currency: currency,
+          amount: amountRupees,
+          currency: 'INR',
           paymentMethod: paymentMethod,
           planId: planId
         })
@@ -156,7 +159,7 @@ serve(async (req) => {
         currency: razorpayOrder.currency,
         keyId: razorpayKeyId,
         name: 'WellMindAI',
-        description: `Payment for ${planId || 'consultation'} plan`,
+        description: `Payment for ${planId} plan`,
         prefill: { name, email: accountEmail, contact: phone || '' },
         theme: { color: '#10B981' },
         upiOptions: { vpa: 'mindwellai@paytm', flow: 'intent' },

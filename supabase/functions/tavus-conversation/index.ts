@@ -1,4 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.52.1";
+import { getVerifiedCaller, hasActivePaidSubscription } from "../_shared/security.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -165,6 +167,10 @@ serve(async (req) => {
   }
 
   try {
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return json({ ok: false, code: 'unauthorized', error: 'Please sign in to start a video session.' }, 401);
+    }
     if (!TAVUS_API_KEY) {
       return json({ ok: false, code: 'missing_secret', error: 'Video avatar service is not configured (TAVUS_API_KEY missing).' } satisfies Fail);
     }
@@ -177,11 +183,27 @@ serve(async (req) => {
     }
 
     const action = String(body.action ?? '');
+    if (action !== 'end_conversation' && !await hasActivePaidSubscription(caller.id)) {
+      return json({ ok: false, code: 'subscription_required', error: 'An active subscription is required for video sessions.' }, 402);
+    }
+
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!supabaseUrl || !serviceRoleKey) {
+      return json({ ok: false, code: 'service_unavailable', error: 'Video session service is unavailable.' }, 503);
+    }
+    const admin = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
     const doctorType = String(body.doctorType ?? 'general');
     const personaId = body.personaId ? String(body.personaId) : '';
     const conversationId = body.conversationId ? String(body.conversationId) : '';
-    const safeName =
-      typeof body.userName === 'string' ? body.userName.trim().replace(/[^\p{L}\p{N} .'-]/gu, '').slice(0, 40) : '';
+    const { data: profile } = await admin.from('profiles').select('display_name').eq('user_id', caller.id).maybeSingle();
+    const nameSource = typeof profile?.display_name === 'string' && profile.display_name.trim()
+      ? profile.display_name
+      : (caller.email?.split('@')[0] ?? '');
+    const safeName = nameSource.replace(/[^\p{L}\p{N} .'-]/gu, '').slice(0, 40);
 
     console.log(`Tavus action=${action} doctorType=${doctorType}`);
 
@@ -204,6 +226,20 @@ serve(async (req) => {
           ? `The person you are speaking with is named ${safeName}. Use their first name naturally and warmly. Never ask them to type or state their name. `
           : 'Do not ask the person to type their name. ') + `EMOTIONAL STATE: ${EMOTIONS[emotion]}`,
       properties: { max_call_duration: MAX_CALL_DURATION_SECONDS, enable_recording: true },
+    };
+
+    const recordConversation = async (id: string) => {
+      const { error } = await admin.from('voice_chat_sessions').insert({
+        user_id: caller.id,
+        session_id: id,
+        status: 'active',
+        participants_count: 1,
+        metadata: { provider: 'tavus', counselor: doctorType },
+      });
+      if (error) {
+        try { await tavus(`/conversations/${encodeURIComponent(id)}/end`, { method: 'POST' }); } catch { /* best effort */ }
+        throw error;
+      }
     };
 
     // One-shot: build (or reuse) the persona, then immediately open the room.
@@ -245,6 +281,10 @@ serve(async (req) => {
       }
 
       const data = JSON.parse(conv.text);
+      if (typeof data.conversation_id !== 'string' || !data.conversation_id) {
+        return json({ ok: false, code: 'upstream_error', error: 'Video session could not be started.' }, 502);
+      }
+      await recordConversation(data.conversation_id);
       return json({
         ok: true,
         persona_id: createdPersonaId || 'direct',
@@ -267,13 +307,30 @@ serve(async (req) => {
         return json(classify(conv.res.status, conv.text));
       }
       const data = JSON.parse(conv.text);
+      if (typeof data.conversation_id !== 'string' || !data.conversation_id) {
+        return json({ ok: false, code: 'upstream_error', error: 'Video session could not be started.' }, 502);
+      }
+      await recordConversation(data.conversation_id);
       return json({ ok: true, conversation_id: data.conversation_id, conversation_url: data.conversation_url });
     }
 
     if (action === 'end_conversation') {
-      if (!conversationId) return json({ ok: false, code: 'bad_request', error: 'conversationId is required' } satisfies Fail);
+      if (!conversationId || !/^[a-zA-Z0-9_-]{1,128}$/.test(conversationId)) {
+        return json({ ok: false, code: 'bad_request', error: 'A valid conversationId is required' } satisfies Fail);
+      }
+      const { data: ownedSession } = await admin
+        .from('voice_chat_sessions')
+        .select('id')
+        .eq('session_id', conversationId)
+        .eq('user_id', caller.id)
+        .maybeSingle();
+      if (!ownedSession) return json({ ok: false, code: 'not_found', error: 'Video session not found.' }, 404);
       try {
-        await tavus(`/conversations/${conversationId}/end`, { method: 'POST' });
+        await tavus(`/conversations/${encodeURIComponent(conversationId)}/end`, { method: 'POST' });
+        await admin.from('voice_chat_sessions')
+          .update({ status: 'ended', ended_at: new Date().toISOString() })
+          .eq('id', ownedSession.id)
+          .eq('user_id', caller.id);
       } catch (e) {
         console.error('end failed', e);
       }

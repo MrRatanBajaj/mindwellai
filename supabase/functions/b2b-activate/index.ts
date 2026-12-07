@@ -2,6 +2,7 @@
 // account + gateway atomically. NEVER trust the browser to insert these rows.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { createHmac } from "node:crypto";
+import { b2bOrderAmountPaise } from "../_shared/pricing.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -31,19 +32,25 @@ Deno.serve(async (req) => {
 
     // === Step 1: create the Razorpay order server-side ===
     if (body?.action === "create_order") {
-      const amount = Math.max(1, parseInt(body.amount, 10) || 0);
-      if (!amount) return json({ error: "invalid amount" }, 400);
+      const seatCount = Number(body.max_seats);
+      const amountPaise = b2bOrderAmountPaise(body.organization_type, seatCount);
+      if (amountPaise === null) return json({ error: "invalid organization or seat count" }, 400);
       if (!RZP_KEY_ID || !RZP_SECRET) return json({ error: "Razorpay keys not configured on the server" }, 500);
       const auth = btoa(`${RZP_KEY_ID}:${RZP_SECRET}`);
       const resp = await fetch("https://api.razorpay.com/v1/orders", {
         method: "POST",
         headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          amount: amount * 100,
+          amount: amountPaise,
           currency: "INR",
           receipt: `b2b_${Date.now()}`,
           payment_capture: 1,
-          notes: { kind: "b2b", user_id: user.id },
+          notes: {
+            kind: "b2b",
+            user_id: user.id,
+            organization_type: body.organization_type,
+            seats: String(seatCount),
+          },
         }),
       });
       if (!resp.ok) {
@@ -71,15 +78,31 @@ Deno.serve(async (req) => {
       return json({ error: "invalid organization_type" }, 400);
     if (!["domain_match", "secure_passcode"].includes(auth_strategy))
       return json({ error: "invalid auth_strategy" }, 400);
-    if (!organization_name || !admin_email || !identifier || !razorpay_payment_id)
+    const seatCount = Number(max_seats);
+    const expectedAmountPaise = b2bOrderAmountPaise(organization_type, seatCount);
+    if (!organization_name || !admin_email || !identifier || !razorpay_payment_id || !razorpay_order_id || !razorpay_signature || expectedAmountPaise === null)
       return json({ error: "missing required fields" }, 400);
+    if (String(admin_email).trim().toLowerCase() !== user.email?.trim().toLowerCase())
+      return json({ error: "admin_email must match the signed-in account" }, 403);
 
     // Verify Razorpay signature
-    if (razorpay_order_id && razorpay_signature) {
-      const expected = createHmac("sha256", RZP_SECRET)
-        .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-        .digest("hex");
-      if (expected !== razorpay_signature) return json({ error: "signature mismatch" }, 400);
+    const expected = createHmac("sha256", RZP_SECRET)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest("hex");
+    if (expected !== razorpay_signature) return json({ error: "signature mismatch" }, 400);
+
+    const orderAuth = btoa(`${RZP_KEY_ID}:${RZP_SECRET}`);
+    const orderResponse = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(String(razorpay_order_id))}`, {
+      headers: { Authorization: `Basic ${orderAuth}` },
+    });
+    if (!orderResponse.ok) return json({ error: "payment order could not be verified" }, 400);
+    const verifiedOrder = await orderResponse.json();
+    if (verifiedOrder.amount !== expectedAmountPaise
+      || verifiedOrder.currency !== "INR"
+      || verifiedOrder.notes?.user_id !== user.id
+      || verifiedOrder.notes?.organization_type !== organization_type
+      || Number(verifiedOrder.notes?.seats) !== seatCount) {
+      return json({ error: "payment does not match this organization order" }, 403);
     }
 
     const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
@@ -95,7 +118,7 @@ Deno.serve(async (req) => {
         admin_email: admin_email.toLowerCase(),
         admin_user_id: user.id,
         is_active: true,
-        max_seats: Math.max(1, parseInt(max_seats, 10) || 1),
+        max_seats: seatCount,
         contract_start: start.toISOString(),
         contract_end: end.toISOString(),
         razorpay_payment_id,

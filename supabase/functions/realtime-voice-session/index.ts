@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { getVerifiedCaller, hasActivePaidSubscription } from "../_shared/security.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -21,17 +22,15 @@ Deno.serve(async (req) => {
     const key = Deno.env.get("OPENAI_API_KEY");
     if (!key) return json({ error: "Voice service not configured" }, 500);
 
-    const auth = req.headers.get("Authorization") ?? "";
-    const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
-      global: { headers: { Authorization: auth } },
-    });
-    const { data: u } = await sb.auth.getUser(auth.replace("Bearer ", ""));
-    if (!u?.user) return json({ error: "Please sign in to start a voice session." }, 401);
+    const caller = await getVerifiedCaller(req);
+    if (!caller) return json({ error: "Please sign in to start a voice session." }, 401);
+    if (!await hasActivePaidSubscription(caller.id)) {
+      return json({ error: "An active subscription is required for voice sessions." }, 402);
+    }
 
     const body = await req.json().catch(() => ({}));
     const gender = body.gender === "male" ? "male" : "female";
-    const name = String(body.counselorName || (gender === "male" ? "Yaro" : "Ava")).slice(0, 30);
-    const extra = String(body.prompt || "").slice(0, 3000);
+    const name = gender === "male" ? "Yaro" : "Ava";
 
     const r = await fetch("https://api.openai.com/v1/realtime/client_secrets", {
       method: "POST",
@@ -40,7 +39,7 @@ Deno.serve(async (req) => {
         session: {
           type: "realtime",
           model: "gpt-realtime",
-          instructions: `Your name is ${name}.\n${CLINICAL_FRAME}\n\n${extra}`,
+          instructions: `Your name is ${name}.\n${CLINICAL_FRAME}`,
           audio: {
             input: { turn_detection: { type: "semantic_vad" }, transcription: { model: "gpt-4o-mini-transcribe" } },
             output: { voice: gender === "male" ? "cedar" : "marin" },

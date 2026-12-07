@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.7.1";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { getVerifiedCaller } from "../_shared/security.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -10,8 +11,7 @@ const corsHeaders = {
 const RequestSchema = z.object({
   message: z.string().min(1).max(5000),
   counselorId: z.string().max(50).default("yaro"),
-  sessionId: z.string().max(200).optional(),
-  userId: z.string().uuid().optional(),
+  sessionId: z.string().uuid().optional(),
   conversationHistory: z
     .array(z.object({ sender: z.string().max(20), content: z.string().max(5000) }))
     .max(50)
@@ -140,21 +140,34 @@ serve(async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    const { message, counselorId, sessionId, userId, conversationHistory } = parsed.data;
+    const { message, counselorId, sessionId, conversationHistory } = parsed.data;
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
     );
 
-    // Sign-in required: no feature is usable without an account.
-    const jwt = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
-    const { data: authData } = jwt ? await supabase.auth.getUser(jwt) : { data: { user: null } };
-    if (!authData?.user) {
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
       return new Response(JSON.stringify({ error: "Please sign in to continue." }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    if (sessionId) {
+      const { data: existingSession, error: sessionLookupError } = await supabase
+        .from("ai_counseling_sessions")
+        .select("user_id")
+        .eq("id", sessionId)
+        .maybeSingle();
+      if (sessionLookupError) throw sessionLookupError;
+      if (existingSession && existingSession.user_id !== caller.id) {
+        return new Response(JSON.stringify({ error: "Session not found." }), {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
     }
 
     const clinical = analyzeClinical(message, conversationHistory);
@@ -425,27 +438,22 @@ ${LIVE_SIGNALS}`,
     if (!aiResult) aiResult = localGroundedReply();
     const aiMessage = aiResult.text;
 
-    if (userId && sessionId) {
+    if (sessionId) {
       try {
         await supabase.from("ai_counseling_sessions").upsert({
           id: sessionId,
-          user_id: userId,
+          session_id: sessionId,
+          user_id: caller.id,
           counselor_id: counselorId,
-          last_message_at: new Date().toISOString(),
-          message_count: conversationHistory.length + 1,
-          detected_mood: clinical.phq9.band,
-          mood_confidence: 0.8,
+          session_type: "text",
+          status: "active",
         });
         await supabase.from("ai_counseling_messages").insert([
-          { session_id: sessionId, content: message, sender_type: "user", created_at: new Date().toISOString() },
+          { session_id: sessionId, message, sender: "user" },
           {
             session_id: sessionId,
-            content: aiMessage,
-            sender_type: "ai",
-            counselor_id: counselorId,
-            detected_mood: clinical.phq9.band,
-            mood_confidence: 0.8,
-            created_at: new Date().toISOString(),
+            message: aiMessage,
+            sender: "assistant",
           },
         ]);
       } catch (e) {

@@ -1,5 +1,6 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { getVerifiedCaller, hasActivePaidSubscription } from "../_shared/security.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -12,18 +13,32 @@ serve(async (req) => {
   }
 
   try {
-    const { prompt } = await req.json();
-
-    if (!prompt) {
-      throw new Error('Prompt is required');
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: 'Please sign in to generate an image.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!await hasActivePaidSubscription(caller.id)) {
+      return new Response(JSON.stringify({ error: 'An active subscription is required to generate images.' }), {
+        status: 402,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const body = await req.json();
+    const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt || prompt.length > 1000) {
+      return new Response(JSON.stringify({ error: 'Prompt must contain 1–1000 characters.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
     if (!LOVABLE_API_KEY) {
       throw new Error('Lovable API key not found');
     }
-
-    console.log('Generating image with prompt:', prompt);
 
     const response = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',

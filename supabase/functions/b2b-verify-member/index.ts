@@ -23,57 +23,63 @@ Deno.serve(async (req) => {
     if (!user?.email) return json({ authorized: false, mode: "no_user" }, 200);
 
     const { passcode } = await req.json().catch(() => ({}));
+    if (typeof passcode !== "string" || passcode.trim().length < 8 || passcode.trim().length > 160) {
+      return json({ authorized: false, mode: "invalid_invite" }, 400);
+    }
     const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
+    const normalizedEmail = user.email.toLowerCase();
+    const { data: invite } = await admin
+      .from("b2b_invites")
+      .select("id, company_id, status, accepted_by, email")
+      .eq("token", passcode.trim())
+      .ilike("email", normalizedEmail)
+      .maybeSingle();
+    if (!invite) return json({ authorized: false, mode: "invalid_invite" }, 200);
+    if (invite.status !== "pending" && !(invite.status === "accepted" && invite.accepted_by === user.id)) {
+      return json({ authorized: false, mode: "invalid_invite" }, 200);
+    }
 
-    // Already linked?
-    const { data: profile } = await admin
-      .from("profiles")
-      .select("b2b_account_id")
+    const { data: company } = await admin
+      .from("b2b_companies")
+      .select("id, is_active, seats")
+      .eq("id", invite.company_id)
+      .maybeSingle();
+    if (!company?.is_active) return json({ authorized: false, mode: "expired" }, 200);
+
+    const { data: existingMember } = await admin
+      .from("b2b_members")
+      .select("id")
+      .eq("company_id", company.id)
       .eq("user_id", user.id)
       .maybeSingle();
-    if (profile?.b2b_account_id) {
-      const { data: acc } = await admin
-        .from("b2b_accounts")
-        .select("id, is_active, contract_end")
-        .eq("id", profile.b2b_account_id)
-        .maybeSingle();
-      const active = acc?.is_active && new Date(acc.contract_end) > new Date();
-      return json({ authorized: !!active, mode: active ? "premium" : "expired", accountId: profile.b2b_account_id }, 200);
+    if (!existingMember) {
+      const { count } = await admin
+        .from("b2b_members")
+        .select("id", { count: "exact", head: true })
+        .eq("company_id", company.id);
+      if ((count ?? 0) >= company.seats) return json({ authorized: false, mode: "seat_limit_exceeded" }, 200);
+      const { error: memberError } = await admin.from("b2b_members").insert({
+        company_id: company.id,
+        user_id: user.id,
+        email: normalizedEmail,
+      });
+      if (memberError) throw memberError;
     }
 
-    // 1) domain match
-    const domain = user.email.split("@")[1]?.toLowerCase().trim();
-    let { data: gateway } = await admin
-      .from("b2b_gateways")
-      .select("account_id, b2b_accounts!inner(id,is_active,contract_end,seats_consumed,max_seats)")
-      .eq("auth_strategy", "domain_match")
-      .eq("target_domain", domain)
-      .maybeSingle();
-
-    // 2) passcode fallback
-    if (!gateway && passcode) {
-      const res = await admin
-        .from("b2b_gateways")
-        .select("account_id, b2b_accounts!inner(id,is_active,contract_end,seats_consumed,max_seats)")
-        .eq("auth_strategy", "secure_passcode")
-        .eq("secure_passcode", String(passcode).toUpperCase().trim())
+    if (invite.status === "pending") {
+      const { data: accepted, error: inviteError } = await admin
+        .from("b2b_invites")
+        .update({ status: "accepted", accepted_by: user.id, accepted_at: new Date().toISOString() })
+        .eq("id", invite.id)
+        .eq("status", "pending")
+        .is("accepted_by", null)
+        .select("id")
         .maybeSingle();
-      gateway = res.data;
+      if (inviteError) throw inviteError;
+      if (!accepted) return json({ authorized: false, mode: "invite_already_claimed" }, 409);
     }
 
-    // deno-lint-ignore no-explicit-any
-    const acc: any = (gateway as any)?.b2b_accounts;
-    if (!gateway || !acc) return json({ authorized: false, mode: "b2c" }, 200);
-    if (!acc.is_active || new Date(acc.contract_end) <= new Date())
-      return json({ authorized: false, mode: "expired" }, 200);
-    if (acc.seats_consumed >= acc.max_seats)
-      return json({ authorized: false, mode: "seat_limit_exceeded" }, 200);
-
-    const { data: ok } = await admin.rpc("b2b_increment_seat", { _account_id: acc.id });
-    if (!ok) return json({ authorized: false, mode: "seat_limit_exceeded" }, 200);
-
-    await admin.from("profiles").update({ b2b_account_id: acc.id }).eq("user_id", user.id);
-    return json({ authorized: true, mode: "premium", accountId: acc.id }, 200);
+    return json({ authorized: true, mode: "premium", accountId: company.id }, 200);
   } catch (e) {
     return json({ authorized: false, error: e instanceof Error ? e.message : "unknown" }, 200);
   }

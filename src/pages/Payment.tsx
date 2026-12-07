@@ -72,12 +72,9 @@ const Payment = () => {
     }
     setIsProcessing(true);
     try {
-      const amount = selectedPlan.pricePaise / 100;
       const { data: sessionData } = await supabase.auth.getSession();
       const { data: orderData, error } = await supabase.functions.invoke("razorpay-payment", {
         body: {
-          amount,
-          currency: "INR",
           name: paymentDetails.name,
           email: lockedEmail,
           phone: paymentDetails.phone,

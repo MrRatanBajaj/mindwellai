@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.52.1";
+import { getVerifiedCaller, isAdminUser, isSupportedPushEndpoint } from "../_shared/security.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -28,6 +29,9 @@ async function sendWebPush(
   subscription: { endpoint: string; p256dh_key: string; auth_key: string },
   payload: PushPayload
 ) {
+  if (!isSupportedPushEndpoint(subscription.endpoint)) {
+    return { success: false, error: 'Unsupported push endpoint' };
+  }
   const encoder = new TextEncoder();
   const payloadString = JSON.stringify(payload);
   
@@ -57,22 +61,41 @@ serve(async (req) => {
   }
 
   try {
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: "Sign-in required" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (!await isAdminUser(caller.id)) {
+      return new Response(JSON.stringify({ error: "Administrator access required" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    const { notification, targetUserIds }: RequestBody = await req.json();
+    const body = await req.json();
+    const notification = body?.notification as PushPayload | undefined;
+    const targetUserIds = body?.targetUserIds as string[] | undefined;
 
-    if (!notification || !notification.title || !notification.body) {
+    if (!notification || typeof notification.title !== 'string' || typeof notification.body !== 'string'
+      || notification.title.length < 1 || notification.title.length > 120
+      || notification.body.length < 1 || notification.body.length > 1000
+      || (targetUserIds !== undefined && (!Array.isArray(targetUserIds) || targetUserIds.length > 100 || targetUserIds.some((id) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))))) {
       return new Response(
-        JSON.stringify({ error: "Missing notification title or body" }),
+        JSON.stringify({ error: "Invalid notification request" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
     // Get subscriptions
-    let query = supabase.from('push_subscriptions').select('*');
+    let query = supabase.from('push_subscriptions').select('id, user_id, endpoint, p256dh_key, auth_key');
     
     if (targetUserIds && targetUserIds.length > 0) {
       query = query.in('user_id', targetUserIds);

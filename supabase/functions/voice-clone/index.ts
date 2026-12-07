@@ -1,5 +1,6 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { getVerifiedCaller, hasActivePaidSubscription } from "../_shared/security.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,10 +14,27 @@ serve(async (req) => {
   }
 
   try {
-    const { name, audioFiles } = await req.json();
-
-    if (!name || !audioFiles || audioFiles.length === 0) {
-      throw new Error('Name and audio files are required');
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: 'Please sign in to create a voice.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!await hasActivePaidSubscription(caller.id)) {
+      return new Response(JSON.stringify({ error: 'An active subscription is required to create a voice.' }), {
+        status: 402,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const body = await req.json();
+    const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : '';
+    const audioFiles = Array.isArray(body?.audioFiles) ? body.audioFiles : [];
+    if (!name || audioFiles.length === 0 || audioFiles.length > 10 || audioFiles.some((file: unknown) => typeof file !== 'string' || file.length > 8_000_000)) {
+      return new Response(JSON.stringify({ error: 'A name and up to ten valid audio files are required.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     const elevenLabsApiKey = Deno.env.get('ELEVENLABS_API_KEY');

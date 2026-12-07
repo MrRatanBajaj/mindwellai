@@ -1,5 +1,6 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { getVerifiedCaller, hasActivePaidSubscription } from "../_shared/security.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,18 +14,33 @@ serve(async (req) => {
   }
 
   try {
-    const { text, voice = "aria" } = await req.json();
-
-    if (!text) {
-      throw new Error('Text is required');
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: 'Please sign in to use speech.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!await hasActivePaidSubscription(caller.id)) {
+      return new Response(JSON.stringify({ error: 'An active subscription is required for speech.' }), {
+        status: 402,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const body = await req.json();
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    const voice = typeof body?.voice === 'string' ? body.voice : 'aria';
+    if (!text || text.length > 5000) {
+      return new Response(JSON.stringify({ error: 'Text must contain 1–5000 characters.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     const ELEVENLABS_API_KEY = Deno.env.get('ELEVENLABS_API_KEY');
     if (!ELEVENLABS_API_KEY) {
       throw new Error('ElevenLabs API key not found');
     }
-
-    console.log('Generating speech for text:', text.substring(0, 100) + '...');
 
     // Voice IDs mapping
     const voiceIds = {
@@ -57,9 +73,8 @@ serve(async (req) => {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('ElevenLabs API error:', errorText);
-      throw new Error(`ElevenLabs API error: ${response.status} ${errorText}`);
+      console.error('ElevenLabs API error:', response.status);
+      throw new Error('ElevenLabs speech request failed');
     }
 
     const audioBuffer = await response.arrayBuffer();

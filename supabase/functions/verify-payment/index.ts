@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { createHmac } from 'https://deno.land/std@0.168.0/node/crypto.ts'
+import { planAmountPaise } from '../_shared/pricing.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -45,27 +46,49 @@ serve(async (req) => {
       .digest('hex')
     if (expectedSignature !== razorpaySignature) throw new Error('Invalid payment signature')
 
-    // Mark payment completed only for the signed-in account that created the order.
-    const { data: existingPayment } = await supabase
+    // The database row alone is not authoritative: compare it to Razorpay's signed order.
+    const { data: existingPayment, error: paymentLookupError } = await supabase
       .from('payments').select('*').eq('order_id', razorpayOrderId).eq('user_id', userId).maybeSingle()
+    if (paymentLookupError) throw paymentLookupError
     if (!existingPayment) throw new Error('Payment order does not belong to this account')
-    if (existingPayment) {
-      await supabase.from('payments').update({
-        payment_id: razorpayPaymentId, status: 'completed',
-      }).eq('order_id', razorpayOrderId)
+
+    const planId = existingPayment.plan_id
+    const expectedPlanAmount = planAmountPaise(planId)
+    if (!expectedPlanAmount && planId !== 'crowdfund') throw new Error('Unrecognized purchase type')
+
+    const razorpayKeyId = Deno.env.get('RAZORPAY_KEY_ID')
+    if (!razorpayKeyId) throw new Error('Payment service is not configured')
+    const paymentAuth = btoa(`${razorpayKeyId}:${razorpayKeySecret}`)
+    const orderResponse = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(razorpayOrderId)}`, {
+      headers: { Authorization: `Basic ${paymentAuth}` },
+    })
+    if (!orderResponse.ok) throw new Error('Unable to verify payment order')
+    const verifiedOrder = await orderResponse.json()
+    const expectedOrderAmount = expectedPlanAmount ?? Math.round(Number(existingPayment.amount) * 100)
+    if (verifiedOrder.amount !== expectedOrderAmount
+      || verifiedOrder.currency !== 'INR'
+      || verifiedOrder.notes?.userId !== userId
+      || verifiedOrder.notes?.planId !== planId) {
+      throw new Error('Payment order does not match the recorded purchase')
     }
 
-    // Find consultation/notes to extract planId
+    if (existingPayment.status === 'completed') {
+      return new Response(JSON.stringify({ success: true }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+    await supabase.from('payments').update({
+      payment_id: razorpayPaymentId, status: 'completed',
+    }).eq('order_id', razorpayOrderId).eq('user_id', userId)
+
+    // Update the matching consultation, but never trust its notes for entitlements.
     const { data: consultations } = await supabase
-      .from('consultations').select('*')
+      .from('consultations').select('*').eq('user_id', userId)
       .contains('notes', { razorpayOrderId }).limit(1)
 
-    let planId: string | null = existingPayment?.plan_id ?? null
     if (consultations?.length) {
       const c = consultations[0]
       const notes = typeof c.notes === 'string' ? JSON.parse(c.notes) : c.notes
-      planId = notes?.planId ?? null
-
       await supabase.from('consultations').update({
         status: 'confirmed',
         notes: JSON.stringify({
@@ -76,8 +99,9 @@ serve(async (req) => {
     }
 
     // Upsert subscription
-    if (userId && planId) {
-      const meta = PLAN_META[planId] ?? { days: 30, sessions: 1, periodType: "monthly" as const }
+    if (userId && planId && expectedPlanAmount !== null) {
+      const meta = PLAN_META[planId]
+      if (!meta) throw new Error('Plan entitlement is not configured')
       const now = new Date()
       const ends = new Date(now.getTime() + meta.days * 24 * 60 * 60 * 1000)
 

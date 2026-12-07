@@ -1,6 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.52.1";
+import { getVerifiedCaller } from "../_shared/security.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -95,10 +96,22 @@ serve(async (req) => {
   }
 
   try {
-    const { message, sessionId, userId } = await req.json();
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: "Please sign in to continue." }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const body = await req.json();
+    const message = typeof body?.message === 'string' ? body.message.trim() : '';
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.slice(0, 200) : '';
 
-    if (!message) {
-      throw new Error('Message is required');
+    if (!message || message.length > 5000) {
+      return new Response(JSON.stringify({ error: 'Message must contain 1–5000 characters.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     const result = moderateContent(message);
@@ -144,7 +157,7 @@ serve(async (req) => {
         .from('content_moderation_alerts')
         .insert({
           session_id: sessionId || 'unknown',
-          user_id: userId || null,
+          user_id: caller.id,
           flagged_message: message.substring(0, 500),
           alert_type: result.alertType,
           severity: result.severity,

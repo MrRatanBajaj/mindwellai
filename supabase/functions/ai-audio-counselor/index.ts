@@ -1,6 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from 'https://deno.land/x/zod@v3.22.4/mod.ts';
+import { getVerifiedCaller, hasActivePaidSubscription } from '../_shared/security.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -14,7 +15,6 @@ const RequestSchema = z.object({
     content: z.string().max(5000),
   })).max(50).default([]),
   sessionId: z.string().max(200).optional(),
-  userId: z.string().uuid().optional(),
 });
 
 serve(async (req) => {
@@ -33,7 +33,21 @@ serve(async (req) => {
       );
     }
 
-    const { message, conversationHistory, sessionId, userId } = parsed.data;
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: 'Please sign in to continue.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!await hasActivePaidSubscription(caller.id)) {
+      return new Response(JSON.stringify({ error: 'An active subscription is required for voice counseling.' }), {
+        status: 402,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const { message, conversationHistory, sessionId } = parsed.data;
 
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
     if (!LOVABLE_API_KEY) {
@@ -46,8 +60,11 @@ serve(async (req) => {
       const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
       const modResp = await fetch(`${supabaseUrl}/functions/v1/content-moderation`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, sessionId: sessionId || 'audio-session', userId }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(req.headers.get('authorization') ? { Authorization: req.headers.get('authorization') as string } : {}),
+        },
+        body: JSON.stringify({ message, sessionId: sessionId || 'audio-session' }),
       });
       if (modResp.ok) {
         const modResult = await modResp.json();
@@ -60,7 +77,7 @@ serve(async (req) => {
       console.error('Moderation check failed:', e);
     }
 
-    console.log('Processing counseling request:', message.substring(0, 100) + '...');
+    console.log('Processing authenticated counseling request');
 
     const systemPrompt = `You are Sophia, an advanced AI mental health counselor created by WellMind AI. You are warm, compassionate, and professionally trained in evidence-based therapeutic techniques.
 
@@ -151,7 +168,9 @@ Remember: You support, you never diagnose or replace professional therapy. Be ge
 
     const messages = [
       { role: 'system', content: systemPrompt },
-      ...conversationHistory,
+      ...conversationHistory
+        .filter((entry) => entry.role === 'user' || entry.role === 'assistant')
+        .map((entry) => ({ role: entry.role, content: entry.content })),
       { role: 'user', content: message }
     ];
 
@@ -182,7 +201,7 @@ Remember: You support, you never diagnose or replace professional therapy. Be ge
           { status: 402, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
-      console.error('Lovable AI Gateway error:', await response.text());
+      console.error('Lovable AI Gateway error:', response.status);
       throw new Error(`AI Gateway error: ${response.status}`);
     }
 

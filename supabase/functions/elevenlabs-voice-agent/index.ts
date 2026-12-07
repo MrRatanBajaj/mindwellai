@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { getVerifiedCaller, hasActivePaidSubscription } from "../_shared/security.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -52,6 +53,19 @@ serve(async (req) => {
   }
 
   try {
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: 'Please sign in to start a voice session.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!await hasActivePaidSubscription(caller.id)) {
+      return new Response(JSON.stringify({ error: 'An active subscription is required for voice sessions.' }), {
+        status: 402,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
     if (!ELEVENLABS_API_KEY) {
       return new Response(
         JSON.stringify({ error: 'ELEVENLABS_API_KEY is not configured' }),
@@ -59,14 +73,16 @@ serve(async (req) => {
       );
     }
 
-    const { action, doctorType = 'general', systemPrompt } = await req.json();
-    console.log(`ElevenLabs voice agent action: ${action}, doctorType: ${doctorType}`);
+    const body = await req.json();
+    const action = body?.action;
+    const requestedDoctorType = typeof body?.doctorType === 'string' ? body.doctorType : 'general';
+    const doctorType = Object.hasOwn(DOCTOR_NAMES, requestedDoctorType) ? requestedDoctorType : 'general';
 
     const voiceId = DOCTOR_VOICES[doctorType] || DOCTOR_VOICES.general;
     const doctorName = DOCTOR_NAMES[doctorType] || DOCTOR_NAMES.general;
 
     if (action === 'get_signed_url') {
-      const defaultPrompt = systemPrompt || DOCTOR_PROMPTS[doctorType] || `You are ${doctorName}, a compassionate healthcare AI assistant. Listen carefully to patient symptoms and concerns. Ask clarifying questions. Provide helpful guidance. Recommend when to seek in-person attention. Be empathetic and professional. Keep responses concise since this is a voice call.`;
+      const defaultPrompt = DOCTOR_PROMPTS[doctorType] || `You are ${doctorName}, a compassionate healthcare AI assistant. Listen carefully to patient symptoms and concerns. Ask clarifying questions. Provide helpful guidance. Recommend when to seek in-person attention. Be empathetic and professional. Keep responses concise since this is a voice call.`;
 
       const agentConfig = {
         conversation_config: {
@@ -84,7 +100,7 @@ serve(async (req) => {
         name: `${doctorName} - Voice Agent`,
       };
 
-      console.log('Creating ElevenLabs agent for:', doctorName);
+      console.log('Creating approved ElevenLabs counselor agent');
 
       const agentResponse = await fetch('https://api.elevenlabs.io/v1/convai/agents/create', {
         method: 'POST',
@@ -97,9 +113,9 @@ serve(async (req) => {
 
       if (!agentResponse.ok) {
         const errorText = await agentResponse.text();
-        console.error('Failed to create agent:', agentResponse.status, errorText);
+        console.error('Failed to create ElevenLabs agent:', agentResponse.status);
         return new Response(
-          JSON.stringify({ error: `Failed to create agent: ${errorText}` }),
+          JSON.stringify({ error: 'Voice session could not be created.' }),
           { status: agentResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }

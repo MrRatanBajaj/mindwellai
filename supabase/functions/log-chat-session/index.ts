@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { getVerifiedCaller, isValidGuestSessionToken } from "../_shared/security.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -13,8 +14,9 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   try {
     const b = await req.json().catch(() => null);
-    const token = typeof b?.sessionToken === "string" ? b.sessionToken.slice(0, 80) : "";
-    if (!/^[a-zA-Z0-9_-]{8,80}$/.test(token)) return json({ error: "bad session" }, 400);
+    const token = typeof b?.sessionToken === "string" ? b.sessionToken : "";
+    if (!isValidGuestSessionToken(token)) return json({ error: "bad session" }, 400);
+    const caller = await getVerifiedCaller(req);
     const msgs = Array.isArray(b?.messages) ? b.messages.slice(-200) : [];
     const clean = msgs
       .filter((m: any) => m && typeof m.content === "string")
@@ -27,7 +29,7 @@ Deno.serve(async (req) => {
       messages: clean,
       intent: str(b?.intent, 300) ?? JSON.stringify({
         visitor_id: str(b?.visitorId, 80),
-        user_id: str(b?.userId, 80),
+        user_id: caller?.id ?? null,
         lang: str(b?.lang, 20),
         page: str(b?.page, 200),
         referrer: str(b?.referrer, 300),
@@ -38,14 +40,15 @@ Deno.serve(async (req) => {
       updated_at: new Date().toISOString(),
     };
     const name = str(b?.name, 100), email = str(b?.email, 200), phone = str(b?.phone, 30);
-    if (name) row.visitor_name = name;
-    if (email) row.visitor_email = email;
-    if (phone) row.visitor_phone = phone;
-
     const { data: existing } = await sb.from("inbound_chat_sessions").select("id").eq("session_token", token).maybeSingle();
     const { error } = existing
-      ? await sb.from("inbound_chat_sessions").update(row).eq("id", existing.id)
-      : await sb.from("inbound_chat_sessions").insert(row);
+      ? await sb.from("inbound_chat_sessions").update({ messages: clean, updated_at: new Date().toISOString() }).eq("id", existing.id)
+      : await sb.from("inbound_chat_sessions").insert({
+          ...row,
+          ...(name ? { visitor_name: name } : {}),
+          ...(email ? { visitor_email: email } : {}),
+          ...(phone ? { visitor_phone: phone } : {}),
+        });
     if (error) {
       console.error("save failed", error);
       return json({ error: error.message }, 500);

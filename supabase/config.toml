@@ -73,19 +73,19 @@ double_confirm_changes = true
 verify_jwt = false
 
 [functions.ai-audio-counselor]
-verify_jwt = false
+verify_jwt = true
 
 [functions.elevenlabs-tts]
-verify_jwt = false
+verify_jwt = true
 
 [functions.elevenlabs-voice-agent]
-verify_jwt = false
+verify_jwt = true
 
 [functions.memorial-chat]
-verify_jwt = false
+verify_jwt = true
 
 [functions.razorpay-payment]
-verify_jwt = false
+verify_jwt = true
 
 [functions.speech-to-text]
 verify_jwt = false
@@ -96,37 +96,37 @@ verify_jwt = false
 
 
 [functions.verify-payment]
-verify_jwt = false
+verify_jwt = true
 
 [functions.stripe-checkout]
-verify_jwt = false
+verify_jwt = true
 
 [functions.stripe-webhook]
 verify_jwt = false
 
 [functions.voice-clone]
-verify_jwt = false
+verify_jwt = true
 
 [functions.verify-prescription]
 verify_jwt = true
 
 [functions.openai-tts]
-verify_jwt = false
+verify_jwt = true
 
 [functions.ai-voice-therapist]
-verify_jwt = false
+verify_jwt = true
 
 [functions.generate-ai-image]
-verify_jwt = false
+verify_jwt = true
 
 [functions.tavus-conversation]
-verify_jwt = false
+verify_jwt = true
 
 [functions.content-moderation]
-verify_jwt = false
+verify_jwt = true
 
 [functions.naina-chat]
-verify_jwt = false
+verify_jwt = true
 
 [edge-runtime]
 enabled = true
@@ -138,7 +138,13 @@ port = 54327
 vector_port = 54328
 backend = "postgres"
 [functions.realtime-voice-session]
-verify_jwt = false
+verify_jwt = true
 
 [functions.log-chat-session]
 verify_jwt = false
+
+[functions.elevenlabs-conversation-token]
+verify_jwt = true
+
+[functions.send-push-notification]
+verify_jwt = true

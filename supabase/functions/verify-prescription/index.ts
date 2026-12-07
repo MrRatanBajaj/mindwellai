@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { z } from 'https://deno.land/x/zod@v3.22.4/mod.ts';
+import { getVerifiedCaller } from '../_shared/security.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -9,7 +10,6 @@ const corsHeaders = {
 
 const RequestSchema = z.object({
   prescriptionId: z.string().uuid(),
-  prescriptionImageUrl: z.string().min(1).max(1000),
 });
 
 serve(async (req) => {
@@ -28,8 +28,13 @@ serve(async (req) => {
       );
     }
 
-    const { prescriptionId, prescriptionImageUrl } = parsed.data;
-    console.log('Verifying prescription:', prescriptionId);
+    const { prescriptionId } = parsed.data;
+    const caller = await getVerifiedCaller(req);
+    if (!caller) {
+      return new Response(JSON.stringify({ error: 'Please sign in to continue.' }), {
+        status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -37,10 +42,44 @@ serve(async (req) => {
 
     const supabase = createClient(supabaseUrl, supabaseKey);
 
+    const { data: prescription, error: prescriptionError } = await supabase
+      .from('prescriptions')
+      .select('user_id, prescription_image_url')
+      .eq('id', prescriptionId)
+      .eq('user_id', caller.id)
+      .maybeSingle();
+    if (prescriptionError) throw prescriptionError;
+    if (!prescription) {
+      return new Response(JSON.stringify({ error: 'Prescription not found.' }), {
+        status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    let imagePath = prescription.prescription_image_url;
+    if (/^https?:\/\//i.test(imagePath)) {
+      try {
+        const parsedUrl = new URL(imagePath);
+        const supabaseHost = new URL(supabaseUrl).host;
+        if (parsedUrl.host !== supabaseHost) throw new Error('Invalid storage host');
+        const match = parsedUrl.pathname.match(/\/storage\/v1\/object\/(?:sign|public|authenticated)\/prescriptions\/(.+)$/);
+        if (!match) throw new Error('Invalid storage path');
+        imagePath = decodeURIComponent(match[1]);
+      } catch {
+        return new Response(JSON.stringify({ error: 'Prescription image path is invalid.' }), {
+          status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+    }
+    if (!imagePath.startsWith(`${caller.id}/`)) {
+      return new Response(JSON.stringify({ error: 'Prescription image not found.' }), {
+        status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     const { data: imageData, error: imageError } = await supabase
       .storage
       .from('prescriptions')
-      .download(prescriptionImageUrl);
+      .download(imagePath);
 
     if (imageError) {
       console.error('Error fetching prescription image:', imageError);
@@ -117,7 +156,8 @@ serve(async (req) => {
         doctor_license: analysis.doctorLicense || null,
         expires_at: analysis.expiryDate || null,
       })
-      .eq('id', prescriptionId);
+      .eq('id', prescriptionId)
+      .eq('user_id', caller.id);
 
     if (updateError) {
       console.error('Error updating prescription:', updateError);
